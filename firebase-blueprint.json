@@ -1,0 +1,135 @@
+{
+  "entities": {
+    "OwnerProfile": {
+      "title": "OwnerProfile",
+      "description": "Single-owner user profile document acting as the root gate for private ledger subcollections.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the single owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email address of the ledger owner.",
+          "minLength": 5,
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Owner display name shown in settings.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the owner profile was first initialized."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest profile update."
+        }
+      },
+      "required": ["ownerId", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "LedgerRecord": {
+      "title": "LedgerRecord",
+      "description": "Synced offline-first personal finance entity record stored as a native Firestore map under the owner's private subcollection.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner (immutable).",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "table": {
+          "type": "string",
+          "description": "Source ledger table name (immutable).",
+          "enum": [
+            "accounts",
+            "categories",
+            "tags",
+            "transaction_tags",
+            "transactions",
+            "merchant_rules",
+            "recurring_rules",
+            "scheduled_items",
+            "budgets",
+            "goals",
+            "emi_plans",
+            "emi_installments",
+            "sip_plans",
+            "sip_amount_history",
+            "investment_valuations",
+            "settings",
+            "sms_drafts"
+          ]
+        },
+        "rowId": {
+          "type": "string",
+          "description": "Stable client entity ID within the ledger table (immutable).",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clientUpdatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO timestamp used for last-write-wins offline merge reconciliation.",
+          "minLength": 10,
+          "maxLength": 40
+        },
+        "deleted": {
+          "type": "boolean",
+          "description": "Soft-delete tombstone flag for cross-device deletion sync."
+        },
+        "payload": {
+          "type": "object",
+          "description": "Native Firestore map of the ledger entity fields (bounded key count)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the cloud record was created (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the cloud record was last written."
+        }
+      },
+      "required": [
+        "ownerId",
+        "table",
+        "rowId",
+        "clientUpdatedAt",
+        "deleted",
+        "payload",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/OwnerProfile"
+      },
+      "description": "Private single-owner profile document restricted strictly to the verified owner email and UID."
+    },
+    "/users/{userId}/ledger_records/{recordId}": {
+      "schema": {
+        "$ref": "#/entities/LedgerRecord"
+      },
+      "description": "Private synced personal finance records owned exclusively by the single verified owner."
+    }
+  }
+}

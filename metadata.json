@@ -1,0 +1,6 @@
+{
+  "name": "Expense Tracker",
+  "description": "Private, offline-first personal finance tracker for India with credit card billing cycles, small EMIs, SIPs, savings vaults, budgets, and Safe-to-Spend.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,205 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Pillar 3: Hardened global primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwnerEmail() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'ziyanhussain61@gmail.com';
+    }
+
+    function isOwner(userId) {
+      return isVerifiedOwnerEmail() && request.auth.uid == userId;
+    }
+
+    function isValidTableName(tableName) {
+      return tableName in [
+        'accounts',
+        'categories',
+        'tags',
+        'transaction_tags',
+        'transactions',
+        'merchant_rules',
+        'recurring_rules',
+        'scheduled_items',
+        'budgets',
+        'goals',
+        'emi_plans',
+        'emi_installments',
+        'sip_plans',
+        'sip_amount_history',
+        'investment_valuations',
+        'settings',
+        'sms_drafts'
+      ];
+    }
+
+    // Pillar 2: Validation Blueprints (Anti-Update-Gap)
+    function isValidOwnerProfile(data, userId) {
+      return data.keys().hasAll(['ownerId', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.email is string
+        && data.email.size() >= 5
+        && data.email.size() <= 254
+        && data.email.lower() == 'ziyanhussain61@gmail.com'
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLedgerRecord(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'table',
+          'rowId',
+          'clientUpdatedAt',
+          'deleted',
+          'payload',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'table',
+          'rowId',
+          'clientUpdatedAt',
+          'deleted',
+          'payload',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.table is string
+        && data.table.size() >= 1
+        && data.table.size() <= 40
+        && isValidTableName(data.table)
+        && data.rowId is string
+        && data.rowId.size() >= 1
+        && data.rowId.size() <= 100
+        && isValidId(data.rowId)
+        && data.clientUpdatedAt is string
+        && data.clientUpdatedAt.size() >= 10
+        && data.clientUpdatedAt.size() <= 40
+        && data.deleted is bool
+        && data.payload is map
+        && data.payload.size() <= 30
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Pillar 1: Master Gate parent check for subcollections
+    function ownerProfileExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId))
+        && get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+    }
+
+    // Collection 1: /users/{userId} (PII isolated strictly to single verified owner)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidOwnerProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidOwnerProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Refresh owner display name / sync heartbeat
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt'])
+        );
+
+      allow delete: if false;
+
+      // Collection 2: /users/{userId}/ledger_records/{recordId}
+      match /ledger_records/{recordId} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(recordId)
+          && existing().ownerId == request.auth.uid
+          && ownerProfileExists(userId);
+
+        // Pillar 8: Secure List Queries (evaluates resource.data against request.auth.uid)
+        allow list: if isOwner(userId)
+          && isValidId(userId)
+          && resource.data.ownerId == request.auth.uid
+          && ownerProfileExists(userId);
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(recordId)
+          && isValidLedgerRecord(incoming(), userId)
+          && recordId == incoming().table + '__' + incoming().rowId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && ownerProfileExists(userId);
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(recordId)
+          && isValidLedgerRecord(incoming(), userId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().table == existing().table
+          && incoming().rowId == existing().rowId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Sync updated record payload or soft-delete tombstone
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'clientUpdatedAt',
+              'deleted',
+              'payload',
+              'updatedAt'
+            ])
+          )
+          && ownerProfileExists(userId);
+
+        allow delete: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(recordId)
+          && existing().ownerId == request.auth.uid
+          && ownerProfileExists(userId);
+      }
+    }
+  }
+}
